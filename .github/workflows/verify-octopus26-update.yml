@@ -1,0 +1,74 @@
+name: Verify Octopus26 update
+on:
+  pull_request:
+    branches: [octopus-mvp]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/octopus-globe-clipboard' && github.event.pull_request.base.sha == '5fd26970e9477ee49e2f46d5eb981ba9bbe222f7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ORIGINAL: 36193424bf46d33241f3352cc52f464cdb8f1315070d32d896fe9c7be3f30760
+      OCTOPUS_DEBUG_KEYSTORE: /home/runner/.android/debug.keystore
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ad2fe780cdd48df903689165d3087af9f0f4aad
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore original signing cache only
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.android/debug.keystore
+          key: heliboard-octopus-debug-keystore-v2
+          fail-on-cache-miss: true
+      - name: Verify original certificate before building
+        run: |
+          actual=$(keytool -exportcert -keystore "$OCTOPUS_DEBUG_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          echo "Signing certificate SHA256 $actual"
+          test "$actual" = "$ORIGINAL"
+      - uses: actions/checkout@v4
+        with:
+          ref: 5fd26970e9477ee49e2f46d5eb981ba9bbe222f7
+          path: baseline
+          persist-credentials: false
+      - name: Build and verify both APKs
+        run: |
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
+          build() {
+            (cd "$1" && bash gradlew :app:assembleDebug)
+            cp "$1"/app/build/outputs/apk/debug/*-debug*.apk "$RUNNER_TEMP/$2.apk"
+            apk="$RUNNER_TEMP/$2.apk"
+            "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/$2.cert"
+            grep -Fx "Signer #1 certificate SHA-256 digest: $ORIGINAL" "$RUNNER_TEMP/$2.cert"
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$2.badging"
+            head -1 "$RUNNER_TEMP/$2.badging"
+            grep -F "package: name='helium314.keyboard.debug' versionCode='4226'" "$RUNNER_TEMP/$2.badging"
+          }
+          build baseline base
+          build . Octopus26-Globe-Clipboard
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          arch: x86_64
+          script: |
+            adb install "$RUNNER_TEMP/base.apk"
+            adb shell ime list -s | grep helium314.keyboard.debug
+            adb install -r "$RUNNER_TEMP/Octopus26-Globe-Clipboard.apk"
+            adb shell ime list -s | grep helium314.keyboard.debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Octopus26-Globe-Clipboard
+          path: ${{ runner.temp }}/Octopus26-Globe-Clipboard.apk
+          retention-days: 7
