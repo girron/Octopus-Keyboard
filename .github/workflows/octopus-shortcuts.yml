@@ -20,36 +20,68 @@ jobs:
           mkdir -p "$HOME/.android"
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=CI only"
           OCTOPUS_DEBUG_KEYSTORE="$RUNNER_TEMP/check.keystore" bash gradlew :app:assembleDebug
+      - name: Prepare identical full-suite conditions
+        run: |
+          # Only assertion failures are compared. Gradle and compilation errors still fail CI.
+          cat > "$RUNNER_TEMP/compare.gradle" <<'GRADLE'
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                  ignoreFailures = true
+              }
+          }
+          GRADLE
+          cat > "$RUNNER_TEMP/suite.sh" <<'SH'
+          set -euo pipefail
+          # Rotate dictionary groups across runs, never between the two checkouts.
+          # Modify only the runner's test fixture, leaving both production trees intact.
+          python3 - <<'PY'
+          import os, pathlib
+          path = pathlib.Path("app/src/test/java/helium314/keyboard/XLinkTest.kt")
+          source = path.read_text()
+          selector = next(line for line in source.splitlines() if "val typeToCheck =" in line)
+          assert selector.endswith(".random()") and selector.count('"/') == 3, selector
+          index = (int(os.environ["GITHUB_RUN_NUMBER"]) - 1) % 3
+          fixed = selector.removesuffix(".random()") + f"[{index}]"
+          print("Dictionary selector:", fixed)
+          path.write_text(source.replace(selector, fixed))
+          PY
+          bash gradlew -I "$RUNNER_TEMP/compare.gradle" :app:testDebugUnitTest
+          cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/$1"
+          SH
       - name: Run full suite on shortcut branch
-        id: feature
-        continue-on-error: true
-        run: bash gradlew :app:testDebugUnitTest
-      - name: Save test results
-        if: steps.feature.outcome == 'failure'
-        run: cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/feature"
+        run: bash "$RUNNER_TEMP/suite.sh" feature
       - uses: actions/checkout@v4
-        if: steps.feature.outcome == 'failure'
         with:
           ref: 5fd26970e9477ee49e2f46d5eb981ba9bbe222f7
-      - name: Run the same tests on the unmodified base
-        if: steps.feature.outcome == 'failure'
-        continue-on-error: true
-        run: bash gradlew :app:testDebugUnitTest
+      - name: Run full suite on pinned octopus-mvp
+        run: bash "$RUNNER_TEMP/suite.sh" base
       - name: Check for new failures or missing tests
-        if: steps.feature.outcome == 'failure'
         run: |
           python3 - <<'PY'
           import os, pathlib, xml.etree.ElementTree as ET
           def results(folder):
-              cases = {(t.get('classname'), t.get('name')): t.find('failure') is not None or t.find('error') is not None for p in pathlib.Path(folder).glob('TEST-*.xml') for t in ET.parse(p).iter('testcase')}
-              assert cases, folder
-              return set(cases), {k for k,v in cases.items() if v}
-          head, failed = results(os.environ['RUNNER_TEMP']+'/feature')
-          base, old = results('app/build/test-results/testDebugUnitTest')
-          print('Base tests and failures:', len(base), len(old))
-          print('Feature tests and failures:', len(head), len(failed))
-          print('New failures:', failed-old, 'Missing tests:', base-head)
-          assert not (failed-old or base-head)
+              cases, failed, skipped = set(), set(), set()
+              for report in (pathlib.Path(os.environ['RUNNER_TEMP']) / folder).glob('TEST-*.xml'):
+                  for test in ET.parse(report).iter('testcase'):
+                      key = test.attrib['classname'], test.attrib['name']
+                      cases.add(key)
+                      if test.find('failure') is not None or test.find('error') is not None:
+                          failed.add(key)
+                      if test.find('skipped') is not None:
+                          skipped.add(key)
+              if not cases:
+                  raise SystemExit('No test results for ' + folder)
+              print(folder, 'tests and failures:', len(cases), len(failed))
+              return cases, failed, skipped
+          head, failed, skipped = results('feature')
+          base, old, prior_skips = results('base')
+          new, missing = failed - old, base - head
+          print('New failures:', new)
+          print('Missing tests:', missing)
+          print('New skips:', skipped - prior_skips)
+          print('Shared failures:', sorted(failed & old))
+          if new or missing or skipped - prior_skips:
+              raise SystemExit(1)
           if failed:
               print('::warning::Full suite has failures also present on the base commit')
           PY
