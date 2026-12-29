@@ -253,7 +253,7 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
             val prefs = context.prefs()
             addOctopusShortcuts(
                 functionalKeysBottom,
-                globe = prefs.getBoolean(Settings.PREF_OCTOPUS_GLOBE, false),
+                globe = prefs.getBoolean(Settings.PREF_OCTOPUS_GLOBE, Settings.DEFAULT_OCTOPUS_GLOBE),
                 clipboard = prefs.getBoolean(Settings.PREF_OCTOPUS_CLIPBOARD, false),
                 password = params.mId.isPasswordInput,
             )

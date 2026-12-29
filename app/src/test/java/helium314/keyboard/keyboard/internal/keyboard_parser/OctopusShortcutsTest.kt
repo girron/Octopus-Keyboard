@@ -37,6 +37,23 @@ class OctopusShortcutsTest {
         assertEquals(0.09f, keys[1].width, 0f)
     }
 
+    @Test fun defaultGlobeWorksWithoutSystemNavigationOrLanguageKey() {
+        val keys = row()
+        addOctopusShortcuts(keys, helium314.keyboard.latin.settings.Settings.DEFAULT_OCTOPUS_GLOBE,
+            clipboard = false, password = false)
+        assertEquals(KeyCode.SYSTEM_INPUT_METHOD_PICKER, keys[1].code)
+        assertEquals(KeyLabel.SPACE, keys[2].label)
+    }
+
+    @Test fun globeOptOutKeepsOriginalLanguageAction() {
+        val keys = row()
+        val language = TextKeyData(label = KeyLabel.LANGUAGE_SWITCH, width = 0.09f)
+        keys.add(1, language)
+        addOctopusShortcuts(keys, globe = false, clipboard = true, password = false)
+        assertEquals(language, keys[1])
+        assertEquals(KeyCode.CLIPBOARD, keys[2].code)
+    }
+
     @Test fun customLayoutsWithoutFlexibleSpaceStayIntact() {
         for (keys in listOf(row(0.4f), row().apply { removeAt(1) })) {
             val original = keys.toList()

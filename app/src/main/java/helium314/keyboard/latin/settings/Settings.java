@@ -160,6 +160,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_SHOW_HINTS = "show_hints";
     public static final String PREF_OCTOPUS_PREDICTION_SIZE = "octopus_prediction_size";
     public static final String PREF_OCTOPUS_IDLE_PREDICTIONS = "octopus_idle_predictions";
+    public static final boolean DEFAULT_OCTOPUS_GLOBE = true;
     public static final String PREF_OCTOPUS_GLOBE = "octopus_globe";
     public static final String PREF_OCTOPUS_CLIPBOARD = "octopus_clipboard";
     public static final String PREF_OCTOPUS_SPLIT_SPACEBAR = "octopus_split_spacebar";

@@ -124,7 +124,7 @@ fun createPreferencesSettings(context: Context) = listOf(
     },
     Setting(context, Settings.PREF_OCTOPUS_GLOBE,
         R.string.octopus_globe, R.string.octopus_globe_summary) {
-        SwitchPreference(it, false) {
+        SwitchPreference(it, Settings.DEFAULT_OCTOPUS_GLOBE) {
             KeyboardLayoutSet.onKeyboardThemeChanged()
             KeyboardSwitcher.getInstance().reloadKeyboard()
         }
