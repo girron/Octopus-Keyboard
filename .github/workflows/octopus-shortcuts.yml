@@ -43,6 +43,35 @@ jobs:
           index = (int(os.environ["GITHUB_RUN_NUMBER"]) - 1) % 3
           fixed = selector.removesuffix(".random()") + f"[{index}]"
           print("Dictionary selector:", fixed)
+          # One HEAD request per distinct URL for this job. Both test runs still
+          # generate their own URLs and assert 200, including for cached failures.
+          start = source.index('        val url = URL(link)', source.index('private fun checkLink('))
+          end = source.index('    private fun checkWikiLink(', start)
+          original = source[start:end]
+          assert original.count('assertEquals(200, connection.responseCode)') == 1
+          fixture = '''        val cache = File(requireNotNull(System.getenv("RUNNER_TEMP")), "octopus-head.properties")
+                  val responses = java.util.Properties()
+                  if (cache.exists()) cache.inputStream().use { responses.load(it) }
+                  val status = responses.getProperty(link) ?: run {
+                      val connection = URL(link).openConnection() as HttpURLConnection
+                      val observed = try {
+                          connection.requestMethod = "HEAD"
+                          connection.responseCode.toString()
+                      } catch (e: java.io.IOException) {
+                          "I/O error: " + e.message
+                      } finally {
+                          connection.disconnect()
+                      }
+                      responses.setProperty(link, observed)
+                      cache.outputStream().use { responses.store(it, null) }
+                      observed
+                  }
+                  val responseCode = status.toIntOrNull() ?: throw java.io.IOException("$link: $status")
+                  assertEquals(200, responseCode, link)
+              }
+
+          '''
+          source = source[:start] + fixture + source[end:]
           path.write_text(source.replace(selector, fixed))
           PY
           bash gradlew -I "$RUNNER_TEMP/compare.gradle" :app:testDebugUnitTest
@@ -73,6 +102,9 @@ jobs:
                   raise SystemExit('No test results for ' + folder)
               print(folder, 'tests and failures:', len(cases), len(failed))
               return cases, failed, skipped
+          cache = pathlib.Path(os.environ['RUNNER_TEMP']) / 'octopus-head.properties'
+          if not cache.is_file() or not cache.stat().st_size:
+              raise SystemExit('Missing shared HTTP observations')
           head, failed, skipped = results('feature')
           base, old, prior_skips = results('base')
           new, missing = failed - old, base - head
