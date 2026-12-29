@@ -1,4 +1,4 @@
-name: Verify Octopus26 update
+name: Test Android 12 upgrade and report signing availability
 on:
   pull_request:
     branches: [octopus-mvp]
@@ -23,16 +23,25 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Restore original signing cache only
+        id: signing
         uses: actions/cache/restore@v4
         with:
           path: /home/runner/.android/debug.keystore
           key: heliboard-octopus-debug-keystore-v2
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
       - name: Verify original certificate before building
+        if: steps.signing.outputs.cache-hit == 'true'
         run: |
           actual=$(keytool -exportcert -keystore "$OCTOPUS_DEBUG_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
           echo "Signing certificate SHA256 $actual"
           test "$actual" = "$ORIGINAL"
+      - name: Prepare emulator-only signing identity if original is unavailable
+        if: steps.signing.outputs.cache-hit != 'true'
+        run: |
+          echo "::warning::Original signing key unavailable. Emulator-only build, no APK distribution."
+          tmp="$RUNNER_TEMP/emulator.keystore"
+          keytool -genkeypair -keystore "$tmp" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 7 -dname "CN=Emulator only"
+          echo "OCTOPUS_DEBUG_KEYSTORE=$tmp" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: 5fd26970e9477ee49e2f46d5eb981ba9bbe222f7
@@ -41,12 +50,13 @@ jobs:
       - name: Build and verify both APKs
         run: |
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
+          expected=$(keytool -exportcert -keystore "$OCTOPUS_DEBUG_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
           build() {
             (cd "$1" && bash gradlew :app:assembleDebug)
             cp "$1"/app/build/outputs/apk/debug/*-debug*.apk "$RUNNER_TEMP/$2.apk"
             apk="$RUNNER_TEMP/$2.apk"
             "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/$2.cert"
-            grep -Fx "Signer #1 certificate SHA-256 digest: $ORIGINAL" "$RUNNER_TEMP/$2.cert"
+            grep -Fx "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/$2.cert"
             "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$2.badging"
             head -1 "$RUNNER_TEMP/$2.badging"
             grep -F "package: name='helium314.keyboard.debug' versionCode='4226'" "$RUNNER_TEMP/$2.badging"
@@ -58,16 +68,55 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Prepare gesture navigation test
+        run: |
+          cat > "$RUNNER_TEMP/check.sh" <<'SH'
+          set -euo pipefail
+          adb shell wm size 1080x1920
+          adb shell wm density 420
+          adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
+          sleep 3
+          adb shell settings get secure navigation_mode | tr -d '\r' | grep -x 2
+          adb install "$RUNNER_TEMP/base.apk"
+          ime=$(adb shell ime list -s | tr -d '\r' | grep '^helium314.keyboard.debug/' | head -1)
+          adb shell ime enable "$ime"
+          adb shell ime set "$ime"
+          adb install -r "$RUNNER_TEMP/Octopus26-Globe-Clipboard.apk"
+          sleep 3
+          adb shell settings get secure default_input_method | grep -F "$ime"
+          adb shell am start -W -a android.settings.SETTINGS
+          sleep 3
+          adb shell uiautomator dump /sdcard/settings.xml
+          adb pull /sdcard/settings.xml "$RUNNER_TEMP/settings.xml"
+          python3 - <<'PY'
+          import os, re, subprocess, xml.etree.ElementTree as ET
+          nodes = ET.parse(os.environ['RUNNER_TEMP']+'/settings.xml').iter('node')
+          bar = next(n for n in nodes if 'Search settings' in (n.get('text','')+n.get('content-desc','')))
+          a,b,c,d = map(int,re.findall(r'\d+',bar.get('bounds')))
+          subprocess.run(['adb','shell','input','tap',str((a+c)//2),str((b+d)//2)],check=True)
+          PY
+          sleep 3
+          adb shell dumpsys input_method > "$RUNNER_TEMP/ime.txt"
+          grep -E 'mInputShown=true|mIsInputViewShown=true' "$RUNNER_TEMP/ime.txt"
+          for y in 1780 1820 1740; do
+            adb shell input tap 324 "$y"
+            sleep 1
+            adb shell uiautomator dump /sdcard/picker.xml
+            adb pull /sdcard/picker.xml "$RUNNER_TEMP/picker.xml"
+            if grep -Fq 'Choose input method' "$RUNNER_TEMP/picker.xml"; then
+              echo "PASS: Octopus picker opened in gesture mode at 324 $y"
+              exit 0
+            fi
+          done
+          exit 1
+          SH
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 31
           arch: x86_64
-          script: |
-            adb install "$RUNNER_TEMP/base.apk"
-            adb shell ime list -s | grep helium314.keyboard.debug
-            adb install -r "$RUNNER_TEMP/Octopus26-Globe-Clipboard.apk"
-            adb shell ime list -s | grep helium314.keyboard.debug
+          script: bash "$RUNNER_TEMP/check.sh"
       - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.cache-hit == 'true'
         with:
           name: Octopus26-Globe-Clipboard
           path: ${{ runner.temp }}/Octopus26-Globe-Clipboard.apk
