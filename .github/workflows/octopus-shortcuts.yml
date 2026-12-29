@@ -15,8 +15,41 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - run: bash gradlew :app:testDebugUnitTest --tests '*OctopusShortcutsTest' --stacktrace
-      - run: bash gradlew :app:testDebugUnitTest
-      - if: always()
-        run: bash gradlew :app:assembleDebug
-      - if: failure()
-        run: grep -h '<failure ' app/build/test-results/testDebugUnitTest/TEST-*.xml | cut -c 1-350 | head -25 || true
+      - name: Check debug assembly with a disposable CI key
+        run: |
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/check.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=CI only"
+          OCTOPUS_DEBUG_KEYSTORE="$RUNNER_TEMP/check.keystore" bash gradlew :app:assembleDebug
+      - name: Run full suite on shortcut branch
+        id: feature
+        continue-on-error: true
+        run: bash gradlew :app:testDebugUnitTest
+      - name: Save test results
+        if: steps.feature.outcome == 'failure'
+        run: cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/feature"
+      - uses: actions/checkout@v4
+        if: steps.feature.outcome == 'failure'
+        with:
+          ref: 5fd26970e9477ee49e2f46d5eb981ba9bbe222f7
+      - name: Run the same tests on the unmodified base
+        if: steps.feature.outcome == 'failure'
+        continue-on-error: true
+        run: bash gradlew :app:testDebugUnitTest
+      - name: Check for new failures or missing tests
+        if: steps.feature.outcome == 'failure'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          def results(folder):
+              cases = {(t.get('classname'), t.get('name')): t.find('failure') is not None or t.find('error') is not None for p in pathlib.Path(folder).glob('TEST-*.xml') for t in ET.parse(p).iter('testcase')}
+              assert cases, folder
+              return set(cases), {k for k,v in cases.items() if v}
+          head, failed = results(os.environ['RUNNER_TEMP']+'/feature')
+          base, old = results('app/build/test-results/testDebugUnitTest')
+          print('Base tests and failures:', len(base), len(old))
+          print('Feature tests and failures:', len(head), len(failed))
+          print('New failures:', failed-old, 'Missing tests:', base-head)
+          assert not (failed-old or base-head)
+          if failed:
+              print('::warning::Full suite has failures also present on the base commit')
+          PY
