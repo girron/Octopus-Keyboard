@@ -48,6 +48,8 @@ fun PreferencesScreen(
         Settings.PREF_OCTOPUS_PREDICTION_SIZE,
         Settings.PREF_OCTOPUS_IDLE_PREDICTIONS,
         Settings.PREF_OCTOPUS_SPLIT_SPACEBAR,
+        Settings.PREF_OCTOPUS_GLOBE,
+        Settings.PREF_OCTOPUS_CLIPBOARD,
         if (prefs.getBoolean(Settings.PREF_SHOW_HINTS, Defaults.PREF_SHOW_HINTS))
             Settings.PREF_POPUP_KEYS_HINT_ORDER else null,
         Settings.PREF_POPUP_KEYS_ORDER,
@@ -119,6 +121,20 @@ fun createPreferencesSettings(context: Context) = listOf(
         R.string.octopus_split_spacebar, R.string.octopus_split_spacebar_summary)
     {
         SwitchPreference(it, Defaults.PREF_OCTOPUS_SPLIT_SPACEBAR) { KeyboardSwitcher.getInstance().reloadKeyboard() }
+    },
+    Setting(context, Settings.PREF_OCTOPUS_GLOBE,
+        R.string.octopus_globe, R.string.octopus_globe_summary) {
+        SwitchPreference(it, false) {
+            KeyboardLayoutSet.onKeyboardThemeChanged()
+            KeyboardSwitcher.getInstance().reloadKeyboard()
+        }
+    },
+    Setting(context, Settings.PREF_OCTOPUS_CLIPBOARD,
+        R.string.octopus_clipboard, R.string.octopus_clipboard_summary) {
+        SwitchPreference(it, false) {
+            KeyboardLayoutSet.onKeyboardThemeChanged()
+            KeyboardSwitcher.getInstance().reloadKeyboard()
+        }
     },
     Setting(context, Settings.PREF_POPUP_KEYS_HINT_ORDER, R.string.hint_source) {
         ReorderSwitchPreference(it, Defaults.PREF_POPUP_KEYS_HINT_ORDER)

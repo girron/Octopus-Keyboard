@@ -20,6 +20,7 @@ import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.LayoutType
 import helium314.keyboard.latin.utils.POPUP_KEYS_LAYOUT
 import helium314.keyboard.latin.utils.POPUP_KEYS_NUMBER
+import helium314.keyboard.latin.utils.prefs
 import helium314.keyboard.latin.utils.replaceFirst
 import helium314.keyboard.latin.utils.splitAt
 import helium314.keyboard.latin.utils.sumOf
@@ -247,6 +248,15 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
                 { newPeriod.copy(newGroupId = 2, newType = newPeriod.type, newLabelFlags = it.labelFlags or newPeriod.labelFlags) }
             )
             baseKeys.removeAt(baseKeys.lastIndex)
+        }
+        if (params.mId.element.isAlphabet && !params.mId.deviceLocked) {
+            val prefs = context.prefs()
+            addOctopusShortcuts(
+                functionalKeysBottom,
+                globe = prefs.getBoolean(Settings.PREF_OCTOPUS_GLOBE, false),
+                clipboard = prefs.getBoolean(Settings.PREF_OCTOPUS_CLIPBOARD, false),
+                password = params.mId.isPasswordInput,
+            )
         }
         // add zwnj key next to space if necessary
         val spaceIndex = functionalKeysBottom.indexOfFirst { it.label == KeyLabel.SPACE && it.width <= 0 } // width could be 0 or -1
