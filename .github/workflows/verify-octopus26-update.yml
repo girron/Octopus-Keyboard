@@ -56,7 +56,9 @@ jobs:
             cp "$1"/app/build/outputs/apk/debug/*-debug*.apk "$RUNNER_TEMP/$2.apk"
             apk="$RUNNER_TEMP/$2.apk"
             "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/$2.cert"
-            grep -Fx "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/$2.cert"
+            digests=$(sed -nE 's/^.*[Ss]igner.*certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$RUNNER_TEMP/$2.cert" | tr 'A-F' 'a-f' | sort -u)
+            test "$digests" = "$expected"
+            echo "Verified $2 certificate $digests"
             "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$2.badging"
             head -1 "$RUNNER_TEMP/$2.badging"
             grep -F "package: name='helium314.keyboard.debug' versionCode='4226'" "$RUNNER_TEMP/$2.badging"
@@ -72,6 +74,7 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/check.sh" <<'SH'
           set -euo pipefail
+          adb shell input keyevent 82
           adb shell wm size 1080x1920
           adb shell wm density 420
           adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
@@ -84,6 +87,7 @@ jobs:
           adb install -r "$RUNNER_TEMP/Octopus26-Globe-Clipboard.apk"
           sleep 3
           adb shell settings get secure default_input_method | grep -F "$ime"
+          adb shell settings put secure show_ime_with_hard_keyboard 1
           adb shell am start -W -a android.settings.SETTINGS
           sleep 3
           adb shell uiautomator dump /sdcard/settings.xml
@@ -114,6 +118,7 @@ jobs:
         with:
           api-level: 31
           arch: x86_64
+          target: google_apis
           script: bash "$RUNNER_TEMP/check.sh"
       - uses: actions/upload-artifact@v4
         if: steps.signing.outputs.cache-hit == 'true'
