@@ -65,6 +65,39 @@ jobs:
           }
           build baseline base
           build . Octopus26-Globe-Clipboard
+      - name: Create a temporary plain text input for the emulator
+        run: |
+          cd "$RUNNER_TEMP"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
+          api="$ANDROID_HOME/platforms/android-37/android.jar"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.octopus.editor">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31"/>
+            <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".Editor" android:exported="true" android:windowSoftInputMode="stateAlwaysVisible|adjustNothing"/>
+            </application>
+          </manifest>
+          XML
+          cat > Editor.java <<'JAVA'
+          package test.octopus.editor;
+          public class Editor extends android.app.Activity {
+              public void onCreate(android.os.Bundle saved) {
+                  super.onCreate(saved);
+                  android.widget.EditText text = new android.widget.EditText(this);
+                  text.setSingleLine(true);
+                  setContentView(text);
+                  text.requestFocus();
+                  text.postDelayed(() -> getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(text, 1), 900);
+              }
+          }
+          JAVA
+          javac --release 8 -classpath "$api" Editor.java
+          "$tools/d8" --lib "$api" --min-api 26 Editor.class
+          "$tools/aapt2" link -I "$api" --manifest AndroidManifest.xml -o unsigned.apk
+          zip -q unsigned.apk classes.dex
+          "$tools/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore fixture.jks -storepass android -keypass android -alias fixture -keyalg RSA -validity 2 -dname "CN=Fixture"
+          "$tools/apksigner" sign --ks fixture.jks --ks-pass pass:android --out editor.apk aligned.apk
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -94,41 +127,29 @@ jobs:
           sleep 3
           adb shell settings get secure default_input_method | grep -F "$ime"
           adb shell settings put secure show_ime_with_hard_keyboard 1
-          adb shell am start -W -a android.settings.SETTINGS
-          sleep 3
-          adb shell uiautomator dump /sdcard/settings.xml
-          adb pull /sdcard/settings.xml "$RUNNER_TEMP/settings.xml"
-          python3 - <<'PY'
-          import os, re, subprocess, xml.etree.ElementTree as ET
-          nodes = ET.parse(os.environ['RUNNER_TEMP']+'/settings.xml').iter('node')
-          bar = next(n for n in nodes if 'Search settings' in (n.get('text','')+n.get('content-desc','')))
-          a,b,c,d = map(int,re.findall(r'\d+',bar.get('bounds')))
-          subprocess.run(['adb','shell','input','tap',str((a+c)//2),str((b+d)//2)],check=True)
-          PY
-          sleep 3
+          adb install "$RUNNER_TEMP/editor.apk"
+          adb shell am start -W -n test.octopus.editor/.Editor
+          sleep 4
           adb shell dumpsys input_method > "$RUNNER_TEMP/ime.txt"
-          grep -Ei 'inputshown|inputviewshown|mCurId|mShowRequested|mInputStarted' "$RUNNER_TEMP/ime.txt" || true
-          adb shell uiautomator dump /sdcard/search.xml
-          adb pull /sdcard/search.xml "$RUNNER_TEMP/search.xml"
-          python3 - <<'PY'
-          import os, re, subprocess, xml.etree.ElementTree as ET
-          nodes = list(ET.parse(os.environ['RUNNER_TEMP']+'/search.xml').iter('node'))
-          print("Visible controls", [n.get('text') for n in nodes if n.get('text')][:15])
-          for n in nodes:
-              if n.get('class') == 'android.widget.EditText':
-                  a,b,c,d = map(int,re.findall(r'\d+',n.get('bounds')))
-                  subprocess.run(['adb','shell','input','tap',str((a+c)//2),str((b+d)//2)],check=True)
-                  break
+          grep -E 'mInputShown=true|mIsInputViewShown=true' "$RUNNER_TEMP/ime.txt"
+          adb shell uiautomator dump /sdcard/input.xml
+          adb pull /sdcard/input.xml "$RUNNER_TEMP/input.xml"
+          read -r width height < <(python3 - <<'PY'
+          import os,re,xml.etree.ElementTree as ET
+          first=next(ET.parse(os.environ['RUNNER_TEMP']+'/input.xml').iter('node'))
+          print(*re.findall(r'\d+',first.get('bounds'))[-2:])
           PY
-          sleep 3
-          adb shell dumpsys window windows | grep -E 'mCurrentFocus|mInputMethodTarget|InputMethod.*Frame|mInputMethodWindow' || true
-          for y in 1780 1820 1740 1690 1850; do
-            adb shell input tap 324 "$y"
+          )
+          echo "Editor bounds $width $height"
+          for offset in 7 9 5 11 4; do
+            x=$((width*30/100))
+            y=$((height-height*offset/100))
+            adb shell input tap "$x" "$y"
             sleep 1
             adb shell uiautomator dump /sdcard/picker.xml
             adb pull /sdcard/picker.xml "$RUNNER_TEMP/picker.xml"
             if grep -Fq 'Choose input method' "$RUNNER_TEMP/picker.xml"; then
-              echo "PASS: Octopus picker opened in gesture mode at 324 $y"
+              echo "PASS: Octopus picker opened in gesture mode at $x $y"
               exit 0
             fi
           done
