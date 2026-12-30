@@ -1,84 +1,80 @@
 name: Build debug APK
-
 on:
   workflow_dispatch:
+permissions:
+  contents: read
 
 jobs:
-  build:
-
+  signing-ready:
     runs-on: ubuntu-latest
-
+    steps:
+      - name: Require the saved key before creating any APK
+        env:
+          HAS_KEY: ${{ secrets.OCTOPUS26_KEYSTORE_B64 != '' }}
+        run: |
+          test "$HAS_KEY" = true || { echo '::error::Missing OCTOPUS26_KEYSTORE_B64. No APK built.'; exit 1; }
+  build:
+    needs: signing-ready
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up JDK
-        uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - uses: gradle/actions/setup-gradle@v3
-
-      - name: Restore stable debug signing key
-        id: debug-keystore-cache
-        uses: actions/cache/restore@v4
+          persist-credentials: false
+      - uses: actions/setup-java@v4
         with:
-          path: /home/runner/.android/debug.keystore
-          key: heliboard-octopus-debug-keystore-v2
-
-      - name: Ensure stable debug signing key exists
+          java-version: '21'
+          distribution: temurin
+      - name: Build candidate without the tester key
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-      - name: Save stable debug signing key
-        if: steps.debug-keystore-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+          set -euo pipefail
+          bash gradlew :app:assembleDebug
+          shopt -s nullglob
+          files=(app/build/outputs/apk/debug/*.apk)
+          test "${#files[@]}" = 1
+          cp "${files[0]}" candidate.apk
+      - uses: actions/upload-artifact@v4
         with:
-          path: /home/runner/.android/debug.keystore
-          key: heliboard-octopus-debug-keystore-v2
+          name: internal-candidate-do-not-install
+          path: candidate.apk
+          retention-days: 1
+          if-no-files-found: error
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Show cached signing certificate
-        run: |
-          keytool -list -v             -keystore "$HOME/.android/debug.keystore"             -storepass android             -alias androiddebugkey | grep -E 'SHA256:|Valid from:'
-
-      - name: Build with Gradle
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: internal-candidate-do-not-install
+      - name: Require Octopus26 signing identity and verify final APK
+        shell: bash
         env:
-          OCTOPUS_DEBUG_KEYSTORE: /home/runner/.android/debug.keystore
-        run: ./gradlew assembleDebug
-
-      - name: Verify APK uses cached signing certificate
+          KEY_B64: ${{ secrets.OCTOPUS26_KEYSTORE_B64 }}
         run: |
-          APK="$(find app/build/outputs/apk/debug -name '*-debug*.apk' -print -quit)"
-          KEY_SHA="$(keytool -list -v             -keystore "$HOME/.android/debug.keystore"             -storepass android             -alias androiddebugkey | sed -n 's/.*SHA256: //p' | head -1)"
-          APK_SHA="$(keytool -printcert -jarfile "$APK" | sed -n 's/.*SHA256: //p' | head -1)"
-          echo "Cached key SHA256: $KEY_SHA"
-          echo "Built APK SHA256:  $APK_SHA"
-          test -n "$KEY_SHA"
-          test "$KEY_SHA" = "$APK_SHA"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          umask 077
+          expected=36193424bf46d33241f3352cc52f464cdb8f1315070d32d896fe9c7be3f30760
+          if [[ -z "$KEY_B64" ]]; then
+            echo "::error::Missing OCTOPUS26_KEYSTORE_B64. Restore the original key. No tester update signed."
+            exit 1
+          fi
+          key=$(mktemp "$RUNNER_TEMP/octopus.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf %s "$KEY_B64" | base64 --decode > "$key"
+          unset KEY_B64
+          actual=$(keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          [[ "$actual" == "$expected" ]] || { echo "::error::Wrong Octopus26 certificate"; exit 1; }
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          out=OctopusKeyboard-debug.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$out" candidate.apk
+          "$tools/apksigner" verify --print-certs "$out" > cert.txt
+          digest=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' cert.txt)
+          [[ "$digest" == "$expected" ]]
+          "$tools/aapt" dump badging "$out" > package.txt
+          head -1 package.txt | grep -F "package: name='helium314.keyboard.debug' "
+          echo "Verified Octopus26 signer $digest"
+      - uses: actions/upload-artifact@v4
         with:
-          name: HeliBoard-debug
-          path: app/build/outputs/apk/debug/*-debug*.apk
-
-      - name: Archive reports for failed job
-        uses: actions/upload-artifact@v4
-        with:
-          name: reports
-          path: '*/build/reports'
-        if: ${{ failure() }}
+          name: Octopus-Keyboard-debug
+          path: OctopusKeyboard-debug.apk
+          if-no-files-found: error
