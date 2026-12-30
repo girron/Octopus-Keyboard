@@ -107,8 +107,22 @@ jobs:
           PY
           sleep 3
           adb shell dumpsys input_method > "$RUNNER_TEMP/ime.txt"
-          grep -E 'mInputShown=true|mIsInputViewShown=true' "$RUNNER_TEMP/ime.txt"
-          for y in 1780 1820 1740; do
+          grep -Ei 'inputshown|inputviewshown|mCurId|mShowRequested|mInputStarted' "$RUNNER_TEMP/ime.txt" || true
+          adb shell uiautomator dump /sdcard/search.xml
+          adb pull /sdcard/search.xml "$RUNNER_TEMP/search.xml"
+          python3 - <<'PY'
+          import os, re, subprocess, xml.etree.ElementTree as ET
+          nodes = list(ET.parse(os.environ['RUNNER_TEMP']+'/search.xml').iter('node'))
+          print("Visible controls", [n.get('text') for n in nodes if n.get('text')][:15])
+          for n in nodes:
+              if n.get('class') == 'android.widget.EditText':
+                  a,b,c,d = map(int,re.findall(r'\d+',n.get('bounds')))
+                  subprocess.run(['adb','shell','input','tap',str((a+c)//2),str((b+d)//2)],check=True)
+                  break
+          PY
+          sleep 3
+          adb shell dumpsys window windows | grep -E 'mCurrentFocus|mInputMethodTarget|InputMethod.*Frame|mInputMethodWindow' || true
+          for y in 1780 1820 1740 1690 1850; do
             adb shell input tap 324 "$y"
             sleep 1
             adb shell uiautomator dump /sdcard/picker.xml
@@ -118,6 +132,8 @@ jobs:
               exit 0
             fi
           done
+          head -c 1600 "$RUNNER_TEMP/picker.xml"
+          adb logcat -d -b crash | tail -50
           exit 1
           SH
       - uses: reactivecircus/android-emulator-runner@v2
