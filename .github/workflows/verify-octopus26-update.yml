@@ -81,7 +81,13 @@ jobs:
           sleep 3
           adb shell settings get secure navigation_mode | tr -d '\r' | grep -x 2
           adb install "$RUNNER_TEMP/base.apk"
-          ime=$(adb shell ime list -s | tr -d '\r' | grep '^helium314.keyboard.debug/' | head -1)
+          for attempt in {1..12}; do
+            ime=$(adb shell ime list -a -s | tr -d '\r' | awk '/^helium314[.]keyboard[.]debug\// {print; exit}')
+            if [ -n "$ime" ]; then break; fi
+            sleep 1
+          done
+          adb shell ime list -a -s
+          test -n "$ime"
           adb shell ime enable "$ime"
           adb shell ime set "$ime"
           adb install -r "$RUNNER_TEMP/Octopus26-Globe-Clipboard.apk"
