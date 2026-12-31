@@ -18,7 +18,7 @@ keytool -exportcert -keystore "$2" -storepass:file "$3" -alias octopusbeta > "$t
 actual=$(openssl dgst -sha256 -r "$tmp/cert" | awk '{print $1}')
 [[ "$actual" == "$expected" ]] || { echo 'Incorrect signing certificate'; exit 1; }
 zipalign -f -p 4 "$1" "$tmp/aligned.apk"
-apksigner sign --ks "$2" --ks-key-alias octopusbeta --ks-pass "file:$3" --key-pass "file:$3" --out "$tmp/signed.apk" "$tmp/aligned.apk"
+apksigner sign --ks "$2" --ks-key-alias octopusbeta --ks-pass "file:$3" --out "$tmp/signed.apk" "$tmp/aligned.apk"
 apksigner verify --verbose --print-certs "$tmp/signed.apk" > "$tmp/result"
 cat "$tmp/result"
 [[ $(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$tmp/result") == "$expected" ]]
