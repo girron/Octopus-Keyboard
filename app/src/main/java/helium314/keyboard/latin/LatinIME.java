@@ -141,6 +141,27 @@ public class LatinIME extends InputMethodService implements
 
     // TODO: Move these {@link View}s to {@link KeyboardSwitcher}.
     private View mInputView;
+    private OctopusGifPanel gifPanel;
+
+    public void openGifPanel() {
+        if (gifPanel != null || !(mInputView instanceof InputView) || !hasSuggestionStripView()) return;
+        final SettingsValues prefs = mSettings.getCurrent();
+        if (prefs.mIncognitoModeEnabled || prefs.mInputAttributes.mIsPasswordField) {
+            android.widget.Toast.makeText(this, "GIF search is disabled in private fields",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final View keyboard = mKeyboardSwitcher.getVisibleKeyboardView();
+        if (keyboard == null) return;
+        gifPanel = new OctopusGifPanel(this, (InputView) mInputView, this::closeGifPanel);
+        gifPanel.open(mSuggestionStripView, keyboard);
+    }
+
+    private void closeGifPanel() {
+        final OctopusGifPanel panel = gifPanel;
+        gifPanel = null;
+        if (panel != null) panel.dispose();
+    }
     private InsetsOutlineProvider mInsetsUpdater;
     private SuggestionStripView mSuggestionStripView;
 
@@ -706,6 +727,7 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onDestroy() {
+        closeGifPanel();
         mClipboardHistoryManager.onDestroy();
         mDictionaryFacilitator.closeDictionaries();
         mSettings.onDestroy();
@@ -771,6 +793,7 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void setInputView(final View view) {
+        closeGifPanel();
         super.setInputView(view);
         mInputView = view;
         mInsetsUpdater = ViewOutlineProviderUtilsKt.setInsetsOutlineProvider(view);
@@ -815,12 +838,14 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onStartInput(final EditorInfo editorInfo, final boolean restarting) {
+        closeGifPanel();
         logOctopus26EditorSession("onStartInput", editorInfo, restarting);
         mHandler.onStartInput(editorInfo, restarting);
     }
 
     @Override
     public void onStartInputView(final EditorInfo editorInfo, final boolean restarting) {
+        closeGifPanel();
         logOctopus26EditorSession("onStartInputView", editorInfo, restarting);
         mHandler.onStartInputView(editorInfo, restarting);
         mStatsUtilsManager.onStartInputView();
@@ -828,6 +853,7 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onFinishInputView(final boolean finishingInput) {
+        closeGifPanel();
         StatsUtils.onFinishInputView();
         mHandler.onFinishInputView(finishingInput);
         mStatsUtilsManager.onFinishInputView();
@@ -837,6 +863,7 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onFinishInput() {
+        closeGifPanel();
         mHandler.onFinishInput();
         BackgroundGatheringCache.saveOrClear(this);
     }
@@ -1064,6 +1091,7 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onWindowHidden() {
+        closeGifPanel();
         super.onWindowHidden();
         Log.i(TAG, "onWindowHidden");
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
@@ -1802,6 +1830,10 @@ public class LatinIME extends InputMethodService implements
     // Hooks for hardware keyboard
     @Override
     public boolean onKeyDown(final int keyCode, final KeyEvent keyEvent) {
+        if (gifPanel != null && keyCode == KeyEvent.KEYCODE_BACK) {
+            closeGifPanel();
+            return true;
+        }
         if (mKeyboardActionListener.onKeyDown(keyCode, keyEvent))
             return true;
         return super.onKeyDown(keyCode, keyEvent);

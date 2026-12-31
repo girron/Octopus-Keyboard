@@ -67,6 +67,7 @@ public final class InputView extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(final MotionEvent me) {
+        if (getChildCount() > 0 && OctopusGifPanel.PANEL_TAG.equals(getChildAt(getChildCount() - 1).getTag())) return false;
         final Rect rect = mInputViewRect;
         getGlobalVisibleRect(rect);
         final int index = me.getActionIndex();
