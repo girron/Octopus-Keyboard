@@ -12,6 +12,10 @@ android {
     defaultConfig {
         applicationId = "helium314.keyboard"
         minSdk = 21
+        // Optional client key for development. Never use a secret server token here.
+        val gifKey = providers.gradleProperty("octopusKlipyClientKey").orNull.orEmpty()
+        require(gifKey.matches(Regex("[A-Za-z0-9_-]*")))
+        buildConfigField("String", "KLIPY_CLIENT_KEY", "\"$gifKey\"")
         targetSdk = 37
         versionCode = 4226
         versionName = "4.2-beta1-octopus26"
