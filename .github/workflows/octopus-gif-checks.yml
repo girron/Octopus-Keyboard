@@ -4,6 +4,7 @@ on:
     branches: [ 'feature/octopus-beta-side-by-side' ]
 permissions:
   contents: read
+  actions: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -14,7 +15,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash gradlew :app:assembleDebug :app:testDebugUnitTest --tests '*OctopusGifTest' --tests '*OctopusShortcutsTest'
+      - name: Compile offline Beta
+        run: |
+          bash gradlew :app:assembleDebug --max-workers=2 > "$RUNNER_TEMP/compile.log" 2>&1 || { tail -120 "$RUNNER_TEMP/compile.log"; exit 1; }
+          tail -5 "$RUNNER_TEMP/compile.log"
       - name: Check isolated package and export unsigned build
         run: |
           set -eu
@@ -31,21 +35,21 @@ jobs:
           name: OctopusBeta-unsigned
           path: OctopusBeta-unsigned.apk
           retention-days: 7
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          ref: f3bde54ba6731dfdfdf652b556b5d536a0f71d8a
-          path: previous
-      - name: Prepare two emulator-only signatures for coexistence
+          run-id: 37970300724
+          name: Octopus-Keyboard-debug
+          github-token: ${{ github.token }}
+          path: original
+      - name: Verify archived Octopus26 and create emulator-only Beta signature
         run: |
           set -eu
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          for label in previous beta; do
-            keytool -genkeypair -keystore "$RUNNER_TEMP/$label.jks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 2 -dname "CN=$label emulator only"
-          done
+          cp original/*.apk "$RUNNER_TEMP/previous.apk"
+          echo "582fae4d35b8dda014336ca0e1d8eb5bd453f2baf55487f8eef7fcfb5ee96f3c  $RUNNER_TEMP/previous.apk" | sha256sum -c -
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/previous.apk" | grep 36193424bf46d33241f3352cc52f464cdb8f1315070d32d896fe9c7be3f30760
+          keytool -genkeypair -keystore "$RUNNER_TEMP/beta.jks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 2 -dname "CN=Beta emulator only"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/beta.jks" --ks-pass pass:android --out "$RUNNER_TEMP/beta.apk" OctopusBeta-unsigned.apk
-          cd previous
-          OCTOPUS_DEBUG_KEYSTORE="$RUNNER_TEMP/previous.jks" bash gradlew :app:assembleDebug
-          cp app/build/outputs/apk/debug/*.apk "$RUNNER_TEMP/previous.apk"
       - name: Create a temporary plain text input for the emulator
         run: |
           cd "$RUNNER_TEMP"
@@ -117,3 +121,8 @@ jobs:
           arch: x86_64
           target: google_apis
           script: bash "$RUNNER_TEMP/coexist.sh"
+      - name: Run targeted unit tests
+        if: always()
+        run: |
+          bash gradlew :app:testDebugUnitTest --tests '*OctopusGifTest' --tests '*OctopusShortcutsTest' --max-workers=2 > "$RUNNER_TEMP/unit.log" 2>&1 || { tail -90 "$RUNNER_TEMP/unit.log"; exit 1; }
+          tail -5 "$RUNNER_TEMP/unit.log"
