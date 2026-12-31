@@ -23,6 +23,7 @@ jobs:
           "$tools/aapt" dump badging OctopusBeta-unsigned.apk > badging
           head -1 badging | grep -F "package: name='helium314.keyboard.octopusbeta'"
           grep -F "application-label:'Octopus Beta'" badging
+          if grep -F 'android.permission.INTERNET' badging; then exit 1; fi
           if "$tools/apksigner" verify OctopusBeta-unsigned.apk; then exit 1; fi
           sha256sum OctopusBeta-unsigned.apk
       - uses: actions/upload-artifact@v4
@@ -30,3 +31,89 @@ jobs:
           name: OctopusBeta-unsigned
           path: OctopusBeta-unsigned.apk
           retention-days: 7
+      - uses: actions/checkout@v4
+        with:
+          ref: f3bde54ba6731dfdfdf652b556b5d536a0f71d8a
+          path: previous
+      - name: Prepare two emulator-only signatures for coexistence
+        run: |
+          set -eu
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          for label in previous beta; do
+            keytool -genkeypair -keystore "$RUNNER_TEMP/$label.jks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 2 -dname "CN=$label emulator only"
+          done
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/beta.jks" --ks-pass pass:android --out "$RUNNER_TEMP/beta.apk" OctopusBeta-unsigned.apk
+          cd previous
+          OCTOPUS_DEBUG_KEYSTORE="$RUNNER_TEMP/previous.jks" bash gradlew :app:assembleDebug
+          cp app/build/outputs/apk/debug/*.apk "$RUNNER_TEMP/previous.apk"
+      - name: Create a temporary plain text input for the emulator
+        run: |
+          cd "$RUNNER_TEMP"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
+          api=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
+          test -f "$api"
+          echo "Using $api"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.octopus.editor">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31"/>
+            <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".Editor" android:exported="true" android:windowSoftInputMode="stateAlwaysVisible|adjustNothing"/>
+            </application>
+          </manifest>
+          XML
+          cat > Editor.java <<'JAVA'
+          package test.octopus.editor;
+          public class Editor extends android.app.Activity {
+              public void onCreate(android.os.Bundle saved) {
+                  super.onCreate(saved);
+                  android.widget.EditText text = new android.widget.EditText(this);
+                  text.setOnReceiveContentListener(new String[]{"image/gif"}, (v, data) -> data);
+                  text.setSingleLine(true);
+                  setContentView(text);
+                  text.requestFocus();
+                  text.postDelayed(() -> getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(text, 1), 900);
+              }
+          }
+          JAVA
+          javac --release 8 -classpath "$api" Editor.java
+          "$tools/d8" --lib "$api" --min-api 26 Editor.class
+          "$tools/aapt2" link -I "$api" --manifest AndroidManifest.xml -o unsigned.apk
+          zip -q unsigned.apk classes.dex
+          "$tools/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore fixture.jks -storepass android -keypass android -alias fixture -keyalg RSA -validity 2 -dname "CN=Fixture"
+          "$tools/apksigner" sign --ks fixture.jks --ks-pass pass:android --out editor.apk aligned.apk
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check both keyboards on Android 12
+        run: |
+          cat > "$RUNNER_TEMP/coexist.sh" <<'SH'
+          set -eu
+          adb shell input keyevent 82
+          adb install "$RUNNER_TEMP/previous.apk"
+          adb install "$RUNNER_TEMP/beta.apk"
+          adb install "$RUNNER_TEMP/editor.apk"
+          sleep 3
+          adb shell ime list -a -s | tr -d '\r' > "$RUNNER_TEMP/imes"
+          cat "$RUNNER_TEMP/imes"
+          grep -F 'helium314.keyboard.debug/' "$RUNNER_TEMP/imes"
+          beta=$(grep '^helium314[.]keyboard[.]octopusbeta/' "$RUNNER_TEMP/imes")
+          adb shell ime enable "$beta"
+          adb shell ime set "$beta"
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb shell am start -W -n test.octopus.editor/.Editor
+          sleep 6
+          adb shell settings get secure default_input_method | grep -F "$beta"
+          adb shell dumpsys input_method > "$RUNNER_TEMP/current"
+          grep -E 'mInputShown=true|mIsInputViewShown=true' "$RUNNER_TEMP/current"
+          adb shell pm list packages | grep -F 'package:helium314.keyboard.debug'
+          adb shell pidof helium314.keyboard.octopusbeta
+          SH
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          arch: x86_64
+          target: google_apis
+          script: bash "$RUNNER_TEMP/coexist.sh"

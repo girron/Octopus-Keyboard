@@ -26,6 +26,10 @@ android {
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
 
+    if (providers.gradleProperty("octopusKlipyClientKey").orNull.orEmpty().isNotBlank()) {
+        sourceSets.getByName("debug").manifest.srcFile("src/klipy/AndroidManifest.xml")
+    }
+
     signingConfigs {
         getByName("debug") {
             storeFile = file(System.getenv("OCTOPUS_DEBUG_KEYSTORE")
