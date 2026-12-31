@@ -2,6 +2,10 @@ name: Octopus Beta unsigned build
 on:
   push:
     branches: [ 'feature/octopus-beta-side-by-side' ]
+    paths-ignore:
+      - 'docs/**'
+      - 'tools/sign-octopus-beta.sh'
+      - '.github/workflows/beta-unit-check.yml'
 permissions:
   contents: read
   actions: read

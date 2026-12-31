@@ -1,0 +1,40 @@
+name: Beta unit checks
+on:
+  push:
+    branches: [ 'feature/octopus-beta-side-by-side' ]
+    paths: [ '.github/workflows/beta-unit-check.yml' ]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run GIF and shortcut tests
+        run: |
+          cat > "$RUNNER_TEMP/retry.gradle" <<'EOF'
+          settingsEvaluated { s ->
+            s.dependencyResolutionManagement.repositories.exclusiveContent {
+              forRepository {
+                s.dependencyResolutionManagement.repositories.maven {
+                  url = new URI("https://maven-central.storage-download.googleapis.com/maven2/")
+                }
+              }
+              filter { includeModule("org.robolectric", "nativeruntime-dist-compat") }
+            }
+          }
+          EOF
+          run_tests() {
+            bash gradlew "$@" :app:testDebugUnitTest --tests '*OctopusGifTest' --tests '*OctopusShortcutsTest' > "$RUNNER_TEMP/result" 2>&1
+          }
+          if ! run_tests; then
+            tail -40 "$RUNNER_TEMP/result"
+            grep -q 'Could not download nativeruntime-dist-compat' "$RUNNER_TEMP/result" || exit 1
+            run_tests -I "$RUNNER_TEMP/retry.gradle" || { tail -60 "$RUNNER_TEMP/result"; exit 1; }
+          fi
+          tail -8 "$RUNNER_TEMP/result"
