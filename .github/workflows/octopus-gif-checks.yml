@@ -1,7 +1,7 @@
-name: Octopus GIF source checks
+name: Octopus Beta unsigned build
 on:
   push:
-    branches: [ 'feature/octopus26-gif-panel' ]
+    branches: [ 'feature/octopus-beta-side-by-side' ]
 permissions:
   contents: read
 jobs:
@@ -14,4 +14,19 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash gradlew :app:testDebugUnitTest --tests '*OctopusGifTest' --tests '*OctopusShortcutsTest'
+      - run: bash gradlew :app:assembleDebug :app:testDebugUnitTest --tests '*OctopusGifTest' --tests '*OctopusShortcutsTest'
+      - name: Check isolated package and export unsigned build
+        run: |
+          set -eu
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          cp app/build/outputs/apk/debug/*.apk OctopusBeta-unsigned.apk
+          "$tools/aapt" dump badging OctopusBeta-unsigned.apk > badging
+          head -1 badging | grep -F "package: name='helium314.keyboard.octopusbeta'"
+          grep -F "application-label:'Octopus Beta'" badging
+          if "$tools/apksigner" verify OctopusBeta-unsigned.apk; then exit 1; fi
+          sha256sum OctopusBeta-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OctopusBeta-unsigned
+          path: OctopusBeta-unsigned.apk
+          retention-days: 7

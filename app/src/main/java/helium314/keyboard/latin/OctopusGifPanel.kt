@@ -34,8 +34,17 @@ class OctopusGifPanel(
     private val ui = Handler(Looper.getMainLooper())
     private val source: GifSource = KlipySource(BuildConfig.KLIPY_CLIENT_KEY)
     private val panel = column()
+    private val footer = TextView(context)
     private val body = FrameLayout(context)
-    private val field = label("Search GIFs", 0xFF393941.toInt()) { edit() }
+    private val field = label("Search GIFs", 0xFF393941.toInt()) {
+        if (!local) edit() else if (!sending) {
+            val intent = android.content.Intent(ime, ImportOctopusGifActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            close.run()
+            ime.startActivity(intent)
+        }
+    }
+    private var local = BuildConfig.KLIPY_CLIENT_KEY.isBlank()
     private var query = ""
     private var generation = 0
     private var pool = Executors.newFixedThreadPool(3)
@@ -81,11 +90,20 @@ class OctopusGifPanel(
         val header = row()
         header.key(label("ABC") { close.run() }.apply { contentDescription = "Back to keyboard" })
         header.key(field, 4f)
-        header.key(label("Clear") { if (!sending) { query = ""; showQuery(); load(1) } })
+        if (BuildConfig.KLIPY_CLIENT_KEY.isNotBlank()) {
+            header.key(label("Saved") {
+                if (!sending) {
+                    local = !local
+                    (header.getChildAt(2) as TextView).text = if (local) "Online" else "Saved"
+                    query = ""
+                    load(1)
+                }
+            })
+        }
         panel.addView(header, -1, dp(44))
         panel.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-        panel.addView(TextView(context).apply {
-            text = "Powered by KLIPY"
+        panel.addView(footer.apply {
+            text = if (local) "Long press a saved GIF to remove it" else "Powered by KLIPY"
             gravity = Gravity.CENTER
             textSize = 11f
             setTextColor(0xFFCACAD4.toInt())
@@ -96,12 +114,11 @@ class OctopusGifPanel(
             EditorInfoCompat.getContentMimeTypes(editor).any { ClipDescription.compareMimeTypes("image/gif", it) }
         when {
             !accepts -> message("This app doesn’t accept GIFs here. Tap ABC to return.")
-            BuildConfig.KLIPY_CLIENT_KEY.isBlank() -> message("GIF search needs a KLIPY client key in this build.")
             else -> load(1)
         }
-        if (!accepts || BuildConfig.KLIPY_CLIENT_KEY.isBlank()) {
+        if (!accepts) {
             field.isEnabled = false
-            header.getChildAt(2).isEnabled = false
+            header.getChildAt(2)?.isEnabled = false
         }
     }
 
@@ -175,7 +192,24 @@ class OctopusGifPanel(
         if (sending) return
         reset()
         pool = Executors.newFixedThreadPool(3)
+        footer.text = if (local) "Long press a saved GIF to remove it" else "Powered by KLIPY"
         val term = query
+        if (local) {
+            field.text = "+ Add GIFs from phone"
+            work({
+                val files = File(context.filesDir, "saved-gifs").listFiles().orEmpty()
+                    .filter { it.extension == "gif" }.sortedByDescending { it.lastModified() }
+                val start = (page - 1) * 12
+                GifPage(files.drop(start).take(12).map { GifItem("saved GIF", it.path, it.path) },
+                    files.size > start + 12)
+            }, { message("Couldn’t load saved GIFs.") }) { result ->
+                if (result.items.isEmpty() && page > 1) load(page - 1)
+                else if (result.items.isEmpty()) message("Tap + Add GIFs from phone to choose GIF files (up to 8 MB each).")
+                else render(result, page)
+            }
+            return
+        }
+        showQuery()
         message("Loading GIFs…")
         work({ source.search(term, page) }, {
             message("Couldn’t load GIFs. Tap to retry.") { load(page) }
@@ -190,7 +224,7 @@ class OctopusGifPanel(
         body.removeAllViews()
         val list = column()
         body.addView(ScrollView(context).apply { addView(list) })
-        if (page == 1) {
+        if (!local && page == 1) {
             val topics = row()
             for (topic in listOf("Trending", "LOL", "Yes", "No", "Love")) {
                 topics.key(label(topic) {
@@ -213,10 +247,20 @@ class OctopusGifPanel(
                     setBackgroundColor(0xFF383840.toInt())
                     contentDescription = "Insert " + item.title
                 }
+                if (local) tile.setOnLongClickListener {
+                    if (!sending) {
+                        reset()
+                        val options = row()
+                        options.key(label("Cancel") { load(page) })
+                        options.key(label("Remove saved copy") { File(item.full).delete(); load(page) })
+                        body.addView(options)
+                    }
+                    true
+                }
                 previews.add(tile)
                 line.key(tile)
                 work({
-                    val bytes = source.download(item.preview, true)
+                    val bytes = if (item.preview.startsWith("/")) File(item.preview).readBytes() else source.download(item.preview, true)
                     if (Build.VERSION.SDK_INT >= 28) {
                         ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
                             decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 240))
@@ -251,7 +295,7 @@ class OctopusGifPanel(
             message("Couldn’t insert GIF. Tap to return to results.") { load(page) }
         }
         work({
-            val data = source.download(item.full, false)
+            val data = if (item.full.startsWith("/")) File(item.full).readBytes() else source.download(item.full, false)
             val dir = File(context.cacheDir, "octopus-gifs")
             dir.mkdirs()
             dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000L }

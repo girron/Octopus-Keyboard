@@ -111,6 +111,9 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         </receiver>
 
         <!-- for pasting files from internal clipboard -->
+        <activity android:name=".ImportOctopusGifActivity"
+            android:exported="false" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
         <provider android:name=".OctopusGifProvider"
             android:authorities="${applicationId}.octopus.gifs"
             android:exported="false"

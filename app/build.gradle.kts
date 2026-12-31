@@ -17,8 +17,8 @@ android {
         require(gifKey.matches(Regex("[A-Za-z0-9_-]*")))
         buildConfigField("String", "KLIPY_CLIENT_KEY", "\"$gifKey\"")
         targetSdk = 37
-        versionCode = 4226
-        versionName = "4.2-beta1-octopus26"
+        versionCode = 1
+        versionName = "4.2-octopus-beta1"
         ndk {
             abiFilters.clear()
             abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
@@ -50,12 +50,13 @@ android {
             isJniDebuggable = false
         }
         debug {
+            isDebuggable = false
             // "normal" debug has minify for smaller APK to fit the GitHub 25 MB limit when zipped
             // and for better performance in case users want to install a debug APK
             isMinifyEnabled = true
             isJniDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
-            applicationIdSuffix = ".debug"
+            signingConfig = null
+            applicationIdSuffix = ".octopusbeta"
         }
         create("runTests") { // build variant for running tests on CI that skips tests known to fail
             isMinifyEnabled = false
@@ -65,8 +66,8 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isJniDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
-            applicationIdSuffix = ".debug"
+            signingConfig = null
+            applicationIdSuffix = ".octopusbeta"
             isDefault = true
         }
 
